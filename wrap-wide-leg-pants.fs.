@@ -1,0 +1,249 @@
+FeatureScript 2433;
+import(path : "onshape/std/common.fs", version : "2433.0");
+
+// Ready-made garment sizes
+export enum GarmentSize
+{
+    annotation { "Name" : "Small (S)" }
+    SIZE_S,
+    annotation { "Name" : "Medium (M)" }
+    SIZE_M,
+    annotation { "Name" : "Large (L)" }
+    SIZE_L,
+    annotation { "Name" : "X-Large (XL)" }
+    SIZE_XL,
+    annotation { "Name" : "XX-Large (XXL)" }
+    SIZE_XXL
+}
+
+// Size table in centimeters: waist, hip, total length, hem width
+const SIZE_TABLE = {
+        GarmentSize.SIZE_S   : { "waist" : 70, "hip" : 96,  "length" : 102, "hem" : 34 },
+        GarmentSize.SIZE_M   : { "waist" : 76, "hip" : 102, "length" : 104, "hem" : 36 },
+        GarmentSize.SIZE_L   : { "waist" : 82, "hip" : 108, "length" : 106, "hem" : 38 },
+        GarmentSize.SIZE_XL  : { "waist" : 88, "hip" : 114, "length" : 108, "hem" : 40 },
+        GarmentSize.SIZE_XXL : { "waist" : 96, "hip" : 122, "length" : 110, "hem" : 42 }
+    };
+
+annotation { "Feature Type Name" : "Wrap Wide Leg Pants" }
+export const wrapPantsSizedPattern = defineFeature(function(context is Context, id is Id, definition is map)
+    precondition
+    {
+        annotation { "Name" : "Size" }
+        definition.garmentSize is GarmentSize;
+
+        annotation { "Name" : "Front Strap Width", "UIHint" : UIHint.SHOW_LABEL }
+        isLength(definition.strapWidth, { (centimeter) : [1, 1.5, 3] } as LengthBoundSpec);
+
+        annotation { "Name" : "Front Strap Length", "UIHint" : UIHint.SHOW_LABEL }
+        isLength(definition.tieLength, { (centimeter) : [30, 50, 100] } as LengthBoundSpec);
+    }
+    {
+        // Front waistband height is fixed at 10 cm (change this number if needed)
+        var bandHeight = 10 * centimeter;
+
+        // The front band is widest at the belly (center) and narrower at the side,
+        // before it turns into the thin strap
+        var sideBandH = bandHeight * 0.6;
+        if (definition.strapWidth >= sideBandH)
+        {
+            throw regenError("Strap width must be smaller than the band height at the side", ["strapWidth"]);
+        }
+
+        // 1. Pick measurements from the size table
+        var m = SIZE_TABLE[definition.garmentSize];
+        var waist = m.waist * centimeter;
+        var hip = m.hip * centimeter;
+        var totalLength = m.length * centimeter;
+        var hemWidth = m.hem * centimeter;
+
+        // 2. Pattern geometry
+        var crotchDepth = hip * 0.27;
+        var hipDepth = hip * 0.20; // hip level below the waist line
+        var frontCrotchExt = hip * 0.05;
+        var backCrotchExt = hip * 0.10;
+
+        // The front band runs to the end of the fabric at the side and passes the flanks.
+        // Its reach grows automatically with the size (waist and hip).
+        var frontReach = hip * 0.18;
+        var backReach = hip * 0.175;
+        var frontWaistHalf = (waist / 4) + frontReach;
+        var frontHipHalf = (hip / 4) + frontReach;
+        var backWaistHalf = (waist / 4) + backReach;
+        var backHipHalf = (hip / 4) + backReach;
+
+        var legLength = totalLength - bandHeight;
+
+        // The strap is thin (so it is not bulky under a jacket or when sitting).
+        // It starts with a taper from the band height at the side down to the strap width,
+        // then continues at a constant width. It is tied at the front.
+        var taperLen = min(15 * centimeter, definition.tieLength * 0.3);
+        var strapBotY = (sideBandH - definition.strapWidth) / 2;
+        var strapTopY = strapBotY + definition.strapWidth;
+
+        var sketch = newSketch(context, id + "patternSketch", {
+                "sketchPlane" : qCreatedBy(makeId("Top"), EntityType.FACE)
+        });
+
+        // ==========================================
+        // Front piece: wide band + thin strap
+        // ==========================================
+        var fCenterX = 0 * centimeter;
+        var fSideX = -frontWaistHalf;
+        var fHipSideX = -frontHipHalf;
+        var fCrotchX = frontCrotchExt;
+        var fHemInnerX = hemWidth * 0.45;
+        var fHemOuterX = -hemWidth * 0.55;
+
+        // Front crotch line
+        skLineSegment(sketch, "f_crotch_top", {
+                "start" : vector(fCenterX, 0 * centimeter),
+                "end" : vector(fCenterX, -crotchDepth * 0.65)
+        });
+        skSpline(sketch, "f_crotch_curve", {
+                "points" : [
+                    vector(fCenterX, -crotchDepth * 0.65),
+                    vector(fCrotchX * 0.35, -crotchDepth * 0.92),
+                    vector(fCrotchX, -crotchDepth)
+                ]
+        });
+
+        // Inseam, hem and side seam (the side seam passes the hip, then the waist)
+        skLineSegment(sketch, "f_inseam", {
+                "start" : vector(fCrotchX, -crotchDepth),
+                "end" : vector(fHemInnerX, -legLength)
+        });
+        skLineSegment(sketch, "f_hem", {
+                "start" : vector(fHemInnerX, -legLength),
+                "end" : vector(fHemOuterX, -legLength)
+        });
+        skLineSegment(sketch, "f_side_lower", {
+                "start" : vector(fHemOuterX, -legLength),
+                "end" : vector(fHipSideX, -hipDepth)
+        });
+        skLineSegment(sketch, "f_side_upper", {
+                "start" : vector(fHipSideX, -hipDepth),
+                "end" : vector(fSideX, 0 * centimeter)
+        });
+
+        // Strap: taper from the band end, then constant width
+        skLineSegment(sketch, "f_strap_taper_bot", {
+                "start" : vector(fSideX, 0 * centimeter),
+                "end" : vector(fSideX - taperLen, strapBotY)
+        });
+        skLineSegment(sketch, "f_strap_bot", {
+                "start" : vector(fSideX - taperLen, strapBotY),
+                "end" : vector(fSideX - definition.tieLength, strapBotY)
+        });
+        skLineSegment(sketch, "f_strap_tip", {
+                "start" : vector(fSideX - definition.tieLength, strapBotY),
+                "end" : vector(fSideX - definition.tieLength, strapTopY)
+        });
+        skLineSegment(sketch, "f_strap_top", {
+                "start" : vector(fSideX - definition.tieLength, strapTopY),
+                "end" : vector(fSideX - taperLen, strapTopY)
+        });
+        skLineSegment(sketch, "f_strap_taper_top", {
+                "start" : vector(fSideX - taperLen, strapTopY),
+                "end" : vector(fSideX, sideBandH)
+        });
+
+        // Curved top edge of the front band (wider at the belly) and the center edge.
+        // The band does not close around the whole waist; it ends at the center line.
+        skSpline(sketch, "f_band_top", {
+                "points" : [
+                    vector(fSideX, sideBandH),
+                    vector(fSideX * 0.5, sideBandH + (bandHeight - sideBandH) * 0.8),
+                    vector(fCenterX, bandHeight)
+                ]
+        });
+        skLineSegment(sketch, "f_band_center", {
+                "start" : vector(fCenterX, bandHeight),
+                "end" : vector(fCenterX, 0 * centimeter)
+        });
+
+        // ==========================================
+        // Back piece: regular 2 cm band + strap that ties at the front
+        // ==========================================
+        // Gap between the two pieces: 15 cm
+        var offsetX = hemWidth * 0.95 + 15 * centimeter;
+        var bCenterX = offsetX;
+        var bSideX = offsetX + backWaistHalf;
+        var bHipSideX = offsetX + backHipHalf;
+        var bCrotchX = offsetX - backCrotchExt;
+        var bHemInnerX = offsetX - (hemWidth * 0.50);
+        var bHemOuterX = offsetX + (hemWidth * 0.60);
+        var backRise = 3.5 * centimeter;
+
+        // Back band is a regular 2 cm band. Its strap wraps around the waist
+        // and ties at the front (length grows with the size).
+        var backBandHeight = 2 * centimeter;
+        var backStrapLength = waist / 2 + 30 * centimeter;
+
+        // Back crotch line
+        skLineSegment(sketch, "b_crotch_top", {
+                "start" : vector(bCenterX, backRise),
+                "end" : vector(bCenterX - (1.5 * centimeter), -crotchDepth * 0.60)
+        });
+        skSpline(sketch, "b_crotch_curve", {
+                "points" : [
+                    vector(bCenterX - (1.5 * centimeter), -crotchDepth * 0.60),
+                    vector(bCrotchX * 0.3 + offsetX * 0.7, -crotchDepth * 0.92),
+                    vector(bCrotchX, -crotchDepth)
+                ]
+        });
+
+        // Inseam, hem and side seam
+        skLineSegment(sketch, "b_inseam", {
+                "start" : vector(bCrotchX, -crotchDepth),
+                "end" : vector(bHemInnerX, -legLength)
+        });
+        skLineSegment(sketch, "b_hem", {
+                "start" : vector(bHemInnerX, -legLength),
+                "end" : vector(bHemOuterX, -legLength)
+        });
+        skLineSegment(sketch, "b_side_lower", {
+                "start" : vector(bHemOuterX, -legLength),
+                "end" : vector(bHipSideX, -hipDepth)
+        });
+        skLineSegment(sketch, "b_side_upper", {
+                "start" : vector(bHipSideX, -hipDepth),
+                "end" : vector(bSideX, 0 * centimeter)
+        });
+
+        // Back band and strap (same width)
+        skLineSegment(sketch, "b_strap_bot", {
+                "start" : vector(bSideX, 0 * centimeter),
+                "end" : vector(bSideX + backStrapLength, 0 * centimeter)
+        });
+        skLineSegment(sketch, "b_strap_tip", {
+                "start" : vector(bSideX + backStrapLength, 0 * centimeter),
+                "end" : vector(bSideX + backStrapLength, backBandHeight)
+        });
+        skLineSegment(sketch, "b_strap_top", {
+                "start" : vector(bSideX + backStrapLength, backBandHeight),
+                "end" : vector(bSideX, backBandHeight)
+        });
+        skLineSegment(sketch, "b_band_top", {
+                "start" : vector(bSideX, backBandHeight),
+                "end" : vector(bCenterX, backRise + backBandHeight)
+        });
+        skLineSegment(sketch, "b_band_center", {
+                "start" : vector(bCenterX, backRise + backBandHeight),
+                "end" : vector(bCenterX, backRise)
+        });
+
+        // Construction guides for the waist line
+        skLineSegment(sketch, "f_waist_guide", {
+                "start" : vector(fCenterX, 0 * centimeter),
+                "end" : vector(fSideX, 0 * centimeter),
+                "construction" : true
+        });
+        skLineSegment(sketch, "b_waist_guide", {
+                "start" : vector(bCenterX, backRise),
+                "end" : vector(bSideX, 0 * centimeter),
+                "construction" : true
+        });
+
+        skSolve(sketch);
+    });
